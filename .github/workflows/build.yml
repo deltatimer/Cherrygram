@@ -20,20 +20,23 @@ jobs:
       - name: Clone all empty submodules
         run: |
           # Parse .gitmodules and clone any empty submodule directories
+          # .gitmodules uses "path = ..." and "url = ..." with spaces around =
+          current_path=""
+          current_url=""
           while IFS= read -r line; do
-            case "$line" in
-              path=*) subpath="${line#path=}" ;;
-              url=*) 
-                suburl="${line#url=}"
-                # Trim whitespace
-                subpath="$(echo "$subpath" | xargs)"
-                suburl="$(echo "$suburl" | xargs)"
-                if [ ! -d "$subpath" ] || [ -z "$(ls -A "$subpath" 2>/dev/null)" ]; then
-                  echo "Cloning $subpath from $suburl"
-                  git clone --depth 1 "$suburl" "$subpath" || echo "WARNING: failed to clone $subpath"
+            if echo "$line" | grep -qE '^[[:space:]]*path[[:space:]]*='; then
+              current_path=$(echo "$line" | sed -E 's/^[[:space:]]*path[[:space:]]*=[[:space:]]*//' | xargs)
+            elif echo "$line" | grep -qE '^[[:space:]]*url[[:space:]]*='; then
+              current_url=$(echo "$line" | sed -E 's/^[[:space:]]*url[[:space:]]*=[[:space:]]*//' | xargs)
+              if [ -n "$current_path" ] && [ -n "$current_url" ]; then
+                if [ ! -d "$current_path" ] || [ -z "$(ls -A "$current_path" 2>/dev/null)" ]; then
+                  echo "Cloning $current_path from $current_url"
+                  git clone --depth 1 "$current_url" "$current_path" 2>&1 || echo "WARNING: failed to clone $current_path"
                 fi
-                ;;
-            esac
+                current_path=""
+                current_url=""
+              fi
+            fi
           done < .gitmodules
 
       - name: Set up JDK 17
