@@ -27,4 +27,4 @@ Keytool.zip
 Cherrygram.jks
 mykey.jks
 actions-runner
-secrets_for_ci.env
+# secrets_for_ci.env is committed for CI builds
