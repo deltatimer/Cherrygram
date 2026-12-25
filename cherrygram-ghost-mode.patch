@@ -1,0 +1,207 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/SharedConfig.java b/TMessagesProj/src/main/java/org/telegram/messenger/SharedConfig.java
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/SharedConfig.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/SharedConfig.java
+@@ -330,6 +330,8 @@ public class SharedConfig {
+     public static boolean photoHighQualityDefault;
+     public static boolean photoLiveDefault;
++    /** Ghost Mode: hide online status and read receipts from Telegram servers */
++    public static boolean ghostMode;
+ 
+     public static TLRPC.TL_help_appUpdate pendingAppUpdate;
+@@ -684,6 +686,7 @@ public class SharedConfig {
+             photoHighQualityDefault = preferences.getBoolean("photoHighQualityDefault", true);
+             photoLiveDefault = preferences.getBoolean("photoLiveDefault", false);
++            ghostMode = preferences.getBoolean("ghostMode", false);
+ 
+             loadDebugConfig(preferences);
+@@ -496,6 +499,7 @@ public class SharedConfig {
+                 editor.putBoolean("hasEmailLogin", hasEmailLogin);
+                 editor.putBoolean("floatingDebugActive", isFloatingDebugActive);
+                 editor.putBoolean("record_via_sco", recordViaSco);
++                editor.putBoolean("ghostMode", ghostMode);
+                 editor.apply();
+             } catch (Exception e) {
+@@ -1845,6 +1849,18 @@ public class SharedConfig {
+     public static void saveDebugConfig() {
+         SharedPreferences pref = ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Activity.MODE_PRIVATE);
+         pref.edit().putBoolean("drawActionBarShadow", drawActionBarShadow);
+     }
++
++    public static void toggleGhostMode() {
++        ghostMode = !ghostMode;
++        ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Activity.MODE_PRIVATE).edit().putBoolean("ghostMode", ghostMode).apply();
++    }
++
++    public static boolean isGhostMode() {
++        return ghostMode;
++    }
+ }
+
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java b/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java
+@@ -8669,7 +8669,7 @@ public class MessagesController {
+         if (getUserConfig().isClientActivated()) {
+-            if (!ignoreSetOnline && getConnectionsManager().getPauseTime() == 0 && ApplicationLoader.isScreenOn && !ApplicationLoader.mainInterfacePausedStageQueue) {
++            if (!ignoreSetOnline && !SharedConfig.isGhostMode() && getConnectionsManager().getPauseTime() == 0 && ApplicationLoader.isScreenOn && !ApplicationLoader.mainInterfacePausedStageQueue) {
+                 if (ApplicationLoader.mainInterfacePausedStageQueueTime != 0 && Math.abs(ApplicationLoader.mainInterfacePausedStageQueueTime - System.currentTimeMillis()) > 1000) {
+                     if (statusSettingState != 1 && (lastStatusUpdateTime == 0 || Math.abs(System.currentTimeMillis() - lastStatusUpdateTime) >= 55000 || offlineSent)) {
+                         statusSettingState = 1;
+@@ -8694,7 +8694,7 @@ public class MessagesController {
+                     statusRequest = 0;
+                 });
+             } else if (statusSettingState != 2 && !offlineSent && Math.abs(System.currentTimeMillis() - getConnectionsManager().getPauseTime()) >= 2000) {
++            } else if (statusSettingState != 2 && !offlineSent && !SharedConfig.isGhostMode() && Math.abs(System.currentTimeMillis() - getConnectionsManager().getPauseTime()) >= 2000) {
+                 statusSettingState = 2;
+                 if (statusRequest != 0) {
+                     getConnectionsManager().cancelRequest(statusRequest, true);
+@@ -12617,6 +12617,9 @@ public class MessagesController {
+         arrayList.add(messageObject.getId());
+         long dialogId = messageObject.getDialogId();
+         getMessagesStorage().markMessagesContentAsRead(dialogId, arrayList, 0, 0);
+         getNotificationCenter().postNotificationName(NotificationCenter.messagesReadContent, dialogId, arrayList);
++        if (SharedConfig.isGhostMode()) {
++            return;
++        }
+         if (messageObject.getId() < 0) {
+@@ -12648,6 +12651,9 @@ public class MessagesController {
+     public void markMentionMessageAsRead(int mid, long channelId, long did) {
+         getMessagesStorage().markMentionMessageAsRead(-channelId, mid, did);
++        if (SharedConfig.isGhostMode()) {
++            return;
++        }
+         if (channelId != 0) {
+@@ -12730,6 +12736,10 @@ public class MessagesController {
+         int time = getConnectionsManager().getCurrentTime();
+         if (createDeleteTask) {
+             getMessagesStorage().createTaskForMid(dialogId, mid, time, time, ttl, false);
+         }
++        if (SharedConfig.isGhostMode()) {
++            if (newTaskId != 0) {
++                getMessagesStorage().removePendingTask(newTaskId);
++            }
++            return;
++        }
+         if (inputChannel != null) {
+@@ -12783,6 +12793,9 @@ public class MessagesController {
+     private void completeReadTask(ReadTask task) {
++        if (SharedConfig.isGhostMode()) {
++            return;
++        }
+         if (task.replyId != 0 && task.monoForumPeerId == 0) {
+
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/LocationController.java b/TMessagesProj/src/main/java/org/telegram/messenger/LocationController.java
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/LocationController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/LocationController.java
+@@ -947,6 +947,9 @@ public class LocationController {
+         lastReadLocationTime.put(dialogId, currentDate);
++        if (SharedConfig.isGhostMode()) {
++            return;
++        }
+         TLObject request;
+         if (DialogObject.isChatDialog(dialogId) && ChatObject.isChannel(-dialogId, currentAccount)) {
+
+diff --git a/TMessagesProj/src/main/java/uz/unnarsx/cherrygram/preferences/PrivacyPreferencesEntry.java b/TMessagesProj/src/main/java/uz/unnarsx/cherrygram/preferences/PrivacyPreferencesEntry.java
+--- a/TMessagesProj/src/main/java/uz/unnarsx/cherrygram/preferences/PrivacyPreferencesEntry.java
++++ b/TMessagesProj/src/main/java/uz/unnarsx/cherrygram/preferences/PrivacyPreferencesEntry.java
+@@ -24,6 +24,7 @@ import org.telegram.messenger.AndroidUtilities;
+ import org.telegram.messenger.DialogObject;
+ import org.telegram.messenger.R;
++import org.telegram.messenger.SharedConfig;
+ import org.telegram.tgnet.TLRPC;
+@@ -63,6 +64,7 @@ public class PrivacyPreferencesEntry extends BaseCGPreferencesEntry {
+     private final int hideArchivedStoriesRow = 1390;
++    private final int ghostModeRow = 1400;
+ 
+     private boolean expandedBiometricSection = false;
+@@ -89,6 +91,12 @@ protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
+                 .slug("hideArchive")
+         );
++        items.add(UItem.asHeader(getString(R.string.CG_GhostMode)));
++        items.add(SettingsHelper.asSwitchCG(ghostModeRow, getString(R.string.CG_GhostModeTitle), getString(R.string.CG_GhostModeDesc))
++                .setChecked(SharedConfig.isGhostMode())
++                .slug("ghostMode")
++        );
+         if (getChatsPasswordHelper().checkBiometricAvailable()) {
+@@ -243,6 +251,10 @@ protected void onClick(UItem item, View view, int position, float x, float y) {
+             showRestartBulletin();
+         } else if (item.id == ghostModeRow) {
+             SharedConfig.toggleGhostMode();
++            SettingsHelper.updateCheckState(view, SharedConfig.isGhostMode());
+         }
+     }
+
+diff --git a/TMessagesProj/src/main/res/values/strings.xml b/TMessagesProj/src/main/res/values/strings.xml
+--- a/TMessagesProj/src/main/res/values/strings.xml
++++ b/TMessagesProj/src/main/res/values/strings.xml
+@@ -10884,6 +10884,9 @@
+     <string name="SettingsPrivacySecurityInfo">Last Seen, Devices, Passkeys</string>
++    <string name="CG_GhostMode">Ghost Mode</string>
++    <string name="CG_GhostModeTitle">Ghost Mode</string>
++    <string name="CG_GhostModeDesc">Use Telegram without appearing online and without sending read receipts to the servers</string>
+     <string name="SettingsNotifications">Notifications</string>
+
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+new file mode 100644
+--- /dev/null
++++ b/.github/workflows/build.yml
+@@ -0,0 +1,54 @@
++name: Build Cherrygram APK
++
++on:
++  push:
++    branches:
++      - main
++  workflow_dispatch:
++
++jobs:
++  build:
++    runs-on: ubuntu-latest
++
++    steps:
++      - name: Checkout repository
++        uses: actions/checkout@v4
++        with:
++          submodules: recursive
++          fetch-depth: 1
++
++      - name: Set up JDK 17
++        uses: actions/setup-java@v4
++        with:
++          distribution: 'temurin'
++          java-version: 17
++
++      - name: Set up Android SDK
++        uses: android-actions/setup-android@v3
++
++      - name: Cache Gradle
++        uses: actions/cache@v4
++        with:
++          path: |
++            ~/.gradle/caches
++            ~/.gradle/wrapper
++          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
++          restore-keys: |
++            ${{ runner.os }}-gradle-
++
++      - name: Grant execute permission for gradlew
++        run: chmod +x gradlew
++
++      - name: Build APK (Standalone)
++        env:
++          # Fine-grained PAT should be stored in GitHub Secrets as CHERRYGRAM_PAT
++          CHERRYGRAM_PAT: ${{ secrets.CHERRYGRAM_PAT }}
++        run: |
++          ./gradlew :TMessagesProj:assembleStandaloneRelease \
++            -Pandroid.injected.signing.store.file=/dev/null \
++            -Pandroid.injected.signing.store.password= \
++            -Pandroid.injected.signing.key.alias= \
++            -Pandroid.injected.signing.key.password= \
++            --no-daemon
++
++      - name: Upload APK artifact
++        uses: actions/upload-artifact@v4
++        with:
++          name: cherrygram-apk
++          path: TMessagesProj/build/outputs/apk/standalone/release/*.apk
++          retention-days: 7
